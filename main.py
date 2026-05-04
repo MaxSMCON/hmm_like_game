@@ -27,6 +27,10 @@ FOREST_TILE = 1
 MOUNTAIN_TILE = 2
 WATER_TILE = 3
 
+GOLD_COLOR = (230, 190, 40)
+RESOURCE_COUNT = 12
+
+
 TILE_COST = {
     GRASS: 1,
     FOREST_TILE: 2,
@@ -46,6 +50,7 @@ class Hero:
     def __init__(self, x, y):
         self.x = x
         self.y = y
+        self.gold = 0
         self.pixel_x = x * TILE_SIZE
         self.pixel_y = y * TILE_SIZE
         self.color = BLUE
@@ -419,6 +424,56 @@ def draw_fog_of_war(screen, discovered_tiles, visible_tiles):
                 overlay.fill((0, 0, 0, 150))
                 screen.blit(overlay, rect)
 
+# Resources
+
+def generate_resources(game_map):
+    resources = {}
+
+    while len(resources) < RESOURCE_COUNT:
+        x = random.randint(0, MAP_WIDTH - 1)
+        y = random.randint(0, MAP_HEIGHT - 1)
+
+        if game_map[y][x] in [MOUNTAIN_TILE, WATER_TILE]:
+            continue
+
+        if (x, y) in resources:
+            continue
+
+        amount = random.randint(100, 500)
+        resources[(x, y)] = amount
+
+    return resources
+
+
+def draw_resources(screen, resources, visible_tiles):
+    for (x, y), amount in resources.items():
+        if (x, y) not in visible_tiles:
+            continue
+
+        rect = pygame.Rect(
+            x * TILE_SIZE + 10,
+            y * TILE_SIZE + 10,
+            TILE_SIZE - 20,
+            TILE_SIZE - 20
+        )
+
+        pygame.draw.circle(
+            screen,
+            GOLD_COLOR,
+            rect.center,
+            TILE_SIZE // 4
+        )
+
+
+def collect_resource(hero, resources):
+    position = (hero.x, hero.y)
+
+    if position in resources:
+        amount = resources.pop(position)
+        return amount
+
+    return 0
+
 
 
 def main():
@@ -437,6 +492,7 @@ def main():
     visible_tiles = get_visible_tiles(hero)
     update_discovered_tiles(discovered_tiles, visible_tiles)
     game_map[hero.y][hero.x] = GRASS
+    resources = generate_resources(game_map)
     clock = pygame.time.Clock()
 
     running = True
@@ -497,6 +553,10 @@ def main():
 
         hero.update_animation()
 
+        if not hero.is_moving:
+            hero.gold += collect_resource(hero, resources)
+
+
         visible_tiles = get_visible_tiles(hero)
         update_discovered_tiles(discovered_tiles, visible_tiles)
 
@@ -504,6 +564,7 @@ def main():
 
         draw_map(screen, game_map)
         draw_reachable_tiles(screen, hero, game_map)
+        draw_resources(screen, resources, visible_tiles)
         draw_path(screen, hero_path, hero, game_map, visible_tiles)
         draw_selected_target(screen, selected_target, visible_tiles)
         draw_hero(screen, hero)
@@ -511,10 +572,11 @@ def main():
 
         font = pygame.font.SysFont(None, 30)
         text = font.render(
-            f"MP: {hero.movement}/10 | Path cost: {selected_path_cost}",
+            f"MP: {hero.movement}/10 | Path cost: {selected_path_cost} | Gold: {hero.gold}",
             True,
-            BLACK
+            WHITE
         )
+
         screen.blit(text, (10, 10))
 
 
