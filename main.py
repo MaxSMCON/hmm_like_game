@@ -1,3 +1,5 @@
+from asyncio import sleep
+
 import pygame
 import heapq
 import sys
@@ -13,6 +15,7 @@ TILE_SIZE = 40
 MAP_WIDTH = 20
 MAP_HEIGHT = 15
 
+VISION_RADIUS = 4
 #obstacles
 
 FOREST = (30, 100, 30)
@@ -273,8 +276,8 @@ def find_path(hero, target_x, target_y, game_map):
 
             new_cost = cost_so_far[current] + tile_cost
 
-            if new_cost > hero.movement:
-                continue
+            # if new_cost > hero.movement:
+            #     continue
 
             next_position = (next_x, next_y)
 
@@ -297,21 +300,126 @@ def find_path(hero, target_x, target_y, game_map):
     path.reverse()
     return path
 
-def draw_path(screen, path):
+def draw_path(screen, path, hero, game_map, visible_tiles):
+    reachable = split_path_by_movement(path, hero, game_map)
+
     for x, y in path:
-        rect = pygame.Rect(
-            x * TILE_SIZE + 12,
-            y * TILE_SIZE + 12,
-            TILE_SIZE - 24,
-            TILE_SIZE - 24
-        )
-        pygame.draw.rect(screen, WHITE, rect)
+        if (x, y) not in visible_tiles:
+            continue
+
+        if (x, y) in reachable:
+            color = (0, 255, 0, 120)
+        else:
+            color = (150, 150, 150, 120)
+
+        overlay = pygame.Surface((TILE_SIZE - 24, TILE_SIZE - 24), pygame.SRCALPHA)
+        overlay.fill(color)
+        screen.blit(overlay, (x * TILE_SIZE + 12, y * TILE_SIZE + 12))
+
+
+
+def split_path_by_movement(path, hero, game_map):
+    cost = 0
+    reachable = []
+
+    for x, y in path:
+        tile = game_map[y][x]
+        tile_cost = TILE_COST[tile]
+
+        if cost + tile_cost > hero.movement:
+            break
+
+        cost += tile_cost
+        reachable.append((x, y))
+
+    return reachable
+
+
+def calculate_path_cost(path, game_map):
+    total_cost = 0
+
+    for x, y in path:
+        tile = game_map[y][x]
+        cost = TILE_COST[tile]
+
+        if cost is None:
+            return None
+
+        total_cost += cost
+
+    return total_cost
+
+def draw_selected_target(screen, selected_target, visible_tiles):
+    if selected_target is None:
+        return
+
+    if selected_target not in visible_tiles:
+        return
+
+    x, y = selected_target
+
+    rect = pygame.Rect(
+        x * TILE_SIZE + 4,
+        y * TILE_SIZE + 4,
+        TILE_SIZE - 8,
+        TILE_SIZE - 8
+    )
+
+    pygame.draw.rect(screen, WHITE, rect, 3)
+
+
+
 
 
 def heuristic(a, b):
     ax, ay = a
     bx, by = b
     return abs(ax - bx) + abs(ay -by)
+
+#  Fog of WAR
+
+def create_visibility_map():
+    return [[False for x in range(MAP_WIDTH)] for y in range(MAP_HEIGHT)]
+
+
+def get_visible_tiles(hero):
+    visible_tiles = set()
+
+    for y in range(MAP_HEIGHT):
+        for x in range(MAP_WIDTH):
+            distance = ((hero.x - x) ** 2 + (hero.y - y) ** 2) ** 0.5
+
+            if distance <= VISION_RADIUS:
+                visible_tiles.add((x, y))
+
+    return visible_tiles
+
+def update_discovered_tiles(discoverer_tiles, visible_tiles):
+    for x, y in visible_tiles:
+        discoverer_tiles[y][x] = True
+
+
+def draw_fog_of_war(screen, discovered_tiles, visible_tiles):
+    for y in range(MAP_HEIGHT):
+        for x in range(MAP_WIDTH):
+            rect = pygame.Rect(
+                x * TILE_SIZE,
+                y * TILE_SIZE,
+                TILE_SIZE,
+                TILE_SIZE
+            )
+
+            if not discovered_tiles[y][x]:
+                overlay = pygame.Surface((TILE_SIZE, TILE_SIZE), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, 255))
+                screen.blit(overlay, rect)
+
+            elif (x, y) not in visible_tiles:
+                overlay = pygame.Surface((TILE_SIZE, TILE_SIZE), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, 150))
+                screen.blit(overlay, rect)
+
+
 
 def main():
     pygame.init()
@@ -320,8 +428,14 @@ def main():
     pygame.display.set_caption(TITLE)
 
     hero = Hero(MAP_WIDTH // 2, MAP_HEIGHT // 2)
+    movement_blocked = False
     hero_path = []
+    selected_target = None
+    selected_path_cost = 0
     game_map = generate_map()
+    discovered_tiles = create_visibility_map()
+    visible_tiles = get_visible_tiles(hero)
+    update_discovered_tiles(discovered_tiles, visible_tiles)
     game_map[hero.y][hero.x] = GRASS
     clock = pygame.time.Clock()
 
@@ -343,31 +457,64 @@ def main():
                     hero.start_move_to(hero.x + 1, hero.y, game_map)
                 elif event.key == pygame.K_SPACE:
                     hero.reset_movement()
+                    movement_blocked = False
 
             if event.type == pygame.MOUSEBUTTONDOWN:
-                if event.button == 1:
+                if event.button == 1 and not hero.is_moving:
                     mouse_x, mouse_y = pygame.mouse.get_pos()
 
                     target_x = mouse_x // TILE_SIZE
                     target_y = mouse_y // TILE_SIZE
 
                     if 0 <= target_x < MAP_WIDTH and 0 <= target_y < MAP_HEIGHT:
-                        hero_path = find_path(hero, target_x, target_y, game_map)
+                        new_path = find_path(hero, target_x, target_y, game_map)
+                        new_path_cost = calculate_path_cost(new_path, game_map)
 
-        if not hero.is_moving and hero_path:
-            next_x, next_y = hero_path.pop(0)
-            hero.start_move_to(next_x, next_y, game_map)
+                        if new_path:
+                            hero_path = new_path
+                            selected_target = (target_x, target_y)
+                            selected_path_cost = new_path_cost if new_path_cost is not None else 0
+                        else:
+                            hero_path = []
+                            selected_target = None
+                            selected_path_cost = 0
+
+        if not hero.is_moving and hero_path and not movement_blocked:
+            next_x, next_y = hero_path[0]
+
+            moved = hero.start_move_to(next_x, next_y, game_map)
+
+            if moved:
+                hero_path.pop(0)
+            else:
+                movement_blocked = True
+
+
+        if not hero_path and not hero.is_moving:
+            # selected_target = None
+            movement_blocked = False
+
 
         hero.update_animation()
+
+        visible_tiles = get_visible_tiles(hero)
+        update_discovered_tiles(discovered_tiles, visible_tiles)
 
         screen.fill(WHITE)
 
         draw_map(screen, game_map)
         draw_reachable_tiles(screen, hero, game_map)
-        draw_path(screen, hero_path)
+        draw_path(screen, hero_path, hero, game_map, visible_tiles)
+        draw_selected_target(screen, selected_target, visible_tiles)
         draw_hero(screen, hero)
+        draw_fog_of_war(screen, discovered_tiles, visible_tiles)
+
         font = pygame.font.SysFont(None, 30)
-        text = font.render(f"MP: {hero.movement}", True, BLACK)
+        text = font.render(
+            f"MP: {hero.movement}/10 | Path cost: {selected_path_cost}",
+            True,
+            BLACK
+        )
         screen.blit(text, (10, 10))
 
 
